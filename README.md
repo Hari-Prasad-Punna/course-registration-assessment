@@ -187,9 +187,9 @@ For example, a non-numeric JSON value supplied for `learnerId`:
 }
 ```
 
-The field-specific message is produced when Jackson exposes an `InvalidFormatException` with a field path. Other unreadable request bodies use the generic message:
+Invalid JSON values or unreadable request bodies return HTTP 400 Bad Request.
 
-`Invalid request body. Please check the supplied values.`
+The response message is:`Invalid request body. Please check the supplied values.`
 
 Other mappings:
 - Missing course or learner: HTTP `404 Not Found`.
