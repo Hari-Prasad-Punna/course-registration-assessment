@@ -91,13 +91,14 @@ flowchart TD
     Remove --> Poll[Poll waitlist head]
     Poll --> Candidate{Candidate available?}
     Candidate -- No --> Open[Seat remains available]
+    Open --> Dropped[Return DROPPED]
     Candidate -- Yes --> Eligible{Candidate still eligible?}
     Eligible -- No --> Poll
     Eligible -- Yes --> Promote[Enroll candidate]
     Promote --> Result[Return DROPPED_AND_PROMOTED]
 ```
 
-When an enrolled learner drops, the service removes that enrollment and examines waitlist entries in FIFO order. Each polled entry is removed from waitlist membership. Missing or ineligible candidates are skipped. The first eligible candidate is enrolled. If no eligible candidate remains, the seat stays available.
+When an enrolled learner drops, the service removes that enrollment and examines waitlist entries in FIFO order. Each polled entry is removed from waitlist membership. Missing or ineligible candidates are skipped. The first eligible candidate is enrolled and the response status is `DROPPED_AND_PROMOTED`. If no eligible candidate remains, the seat stays available and the response status is `DROPPED`. If the learner was not enrolled, the service returns `NOT_ENROLLED` without changing enrollment or waitlist state.
 
 ## 7. API design
 
@@ -145,7 +146,29 @@ Waitlisted:
 }
 ```
 
-These examples show the response record shape. Runtime IDs and waitlist positions depend on current application state.
+Drop with successful promotion:
+
+```json
+{
+  "status": "DROPPED_AND_PROMOTED",
+  "message": "Enrollment dropped; learner 1004 was promoted",
+  "learnerId": 1002,
+  "waitlistPosition": null
+}
+```
+
+Drop when no eligible learner remains:
+
+```json
+{
+  "status": "DROPPED",
+  "message": "Enrollment dropped; no eligible learner was waiting",
+  "learnerId": 1002,
+  "waitlistPosition": null
+}
+```
+
+A repeated or invalid drop for a registered learner returns `NOT_ENROLLED` and leaves state unchanged. These examples show the response record shape; runtime IDs and waitlist positions depend on current application state.
 
 ## 8. Error handling
 
@@ -155,16 +178,14 @@ These examples show the response record shape. Runtime IDs and waitlist position
 - `BusinessException` maps to HTTP `409`.
 - `MethodArgumentNotValidException` maps to HTTP `400` with the first validation field error.
 - `MethodArgumentTypeMismatchException` maps to HTTP `400` with a path-variable conversion message.
-- `HttpMessageNotReadableException` maps to HTTP `400`.
-    - When the most specific cause is Jackson `InvalidFormatException` and a field path is available, the handler returns a field-specific message, for example `learnerId must have a valid value`.
-    - Other unreadable request bodies receive `Invalid request body. Please check the supplied values.`
+- `HttpMessageNotReadableException` maps to HTTP 400 with the message: `Invalid request body. Please check the supplied values.` This applies to invalid JSON values, including values that cannot be converted to the expected field type.
 - `IllegalArgumentException` maps to HTTP `400`.
 
 The Jackson-specific extraction is intentional and depends on the actual deserialization exception exposing an `InvalidFormatException` and field path. The corresponding controller and exception-handler tests should assert the behavior observed with the project's configured Jackson version.
 
 ## 9. Concurrency and persistence
 
-All public service operations that access related state are synchronized. This makes each operation mutually exclusive on the same `EnrollmentService` instance and protects check-then-update logic within one JVM.
+All public service operations that access related state are synchronized. This makes each operation mutually exclusive on the same `EnrollmentService` instance and protects check-then-update logic within one JVM. For concurrent enrollment requests, FIFO order is therefore the order in which calls are processed under that service lock; it is not guaranteed to match network-arrival order or learner ID order.
 
 The repository is in-memory. State is lost on restart and is not shared across application instances. Java `synchronized` does not provide distributed coordination and must not be presented as a multi-replica solution.
 

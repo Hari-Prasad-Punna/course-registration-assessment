@@ -12,7 +12,9 @@ A bounded Spring Boot service implementing learner registration, enrollment, dro
 - A learner can be enrolled or waitlisted only once.
 - If the course is full, an eligible learner is appended to the waitlist.
 - When a seat opens, the service checks waitlisted learners from the head of the queue. A learner who is missing or no longer eligible is skipped and removed; the next eligible learner is considered.
-- FIFO order means the order in which requests are processed by the synchronized service operation. It does not guarantee network-arrival order.
+- FIFO order is the order in which enrollment requests are processed by the synchronized service operation. It is not based on learner ID and does not guarantee network-arrival order.
+- When a seat opens, missing or no-longer-eligible waitlist entries are skipped and removed. The first eligible learner is promoted; if none remains, the seat stays available.
+- A failed or repeated drop returns `NOT_ENROLLED` and leaves enrollment and waitlist state unchanged.
 - State is in memory and is lost when the application stops.
 
 ## Technology
@@ -96,7 +98,7 @@ When the course is full:
 }
 ```
 
-Other business outcomes are returned in `EnrollmentResponse`, including `ALREADY_ENROLLED`, `ALREADY_WAITLISTED`, and `PREREQUISITE_FAILED`.
+Other business outcomes are returned in `EnrollmentResponse`, including `ALREADY_ENROLLED`, `ALREADY_WAITLISTED`, and `PREREQUISITE_FAILED`. These are business outcomes in the response body; the endpoint returns the response record.
 
 ### 3. Drop an enrollment
 
@@ -108,7 +110,20 @@ Example:
 DELETE /api/courses/101/enroll/1001
 ```
 
-If a learner is waiting and eligible, the earliest eligible learner is promoted. A repeated drop returns `NOT_ENROLLED` and does not change the waitlist.
+If a learner is enrolled, the service removes the enrollment and checks the waitlist in FIFO order. The response is `DROPPED_AND_PROMOTED` when an eligible learner is promoted, or `DROPPED` when no eligible learner remains. Missing or ineligible waitlist entries are skipped and removed. A repeated drop returns `NOT_ENROLLED` and does not change enrollment or waitlist state.
+
+Possible drop responses include:
+
+```json
+{
+  "status": "DROPPED_AND_PROMOTED",
+  "message": "Enrollment dropped; learner 1004 was promoted",
+  "learnerId": 1002,
+  "waitlistPosition": null
+}
+```
+
+If no eligible learner is waiting, the response status is `DROPPED`. If the learner was not enrolled, the response status is `NOT_ENROLLED` and no state is changed.
 
 ### 4. Get course status
 
@@ -135,6 +150,10 @@ The response contains the course, enrolled count, available seats, enrolled reco
     {
       "learnerId": 1001,
       "enrolledAt": "2026-12-12T08:00:00Z"
+    },
+    {
+      "learnerId": 1002,
+      "enrolledAt": "2026-12-12T08:05:00Z"
     }
   ],
   "waitlist": [1004]
@@ -164,7 +183,7 @@ For example, a non-numeric JSON value supplied for `learnerId`:
   "timestamp": "2026-12-12T08:00:00Z",
   "status": 400,
   "error": "Bad Request",
-  "message": "learnerId must have a valid value"
+  "message": "Invalid request body. Please check the supplied values."
 }
 ```
 
